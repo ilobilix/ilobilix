@@ -7,7 +7,7 @@ ILOBILIX_BUILD_TYPE ?= ReleaseDbg
 ILOBILIX_LTO ?= OFF
 ILOBILIX_LIMINE_MP ?= ON
 ILOBILIX_UBSAN ?= OFF
-ILOBILIX_SCCACHE ?= OFF
+ILOBILIX_CCACHE ?= OFF
 
 ILOBILIX_DISK_ESP_SIZE_MB ?= 256
 ILOBILIX_DISK_ROOT_SIZE_MB ?= 4096
@@ -85,10 +85,36 @@ override LIMINE_DIR := $(LIMINE_CACHE_DIR)/limine-$(LIMINE_VERSION)
 override LIMINE_EXEC := $(LIMINE_DIR)/limine
 override LIMINE_CONF := $(SUPPORT_DIR)/limine.conf
 
-override KERNEL_ELF := $(KERNEL_BUILD_DIR)/kernel/source/kernel_elf
-override MODULES_BUILTIN := $(KERNEL_BUILD_DIR)/modules.builtin
-override MODULES_BUILTIN_MODINFO := $(KERNEL_BUILD_DIR)/kernel/source/modules.builtin.modinfo
-override MODULES_DIR := $(KERNEL_BUILD_DIR)/modules/modules
+ifeq ($(ILOBILIX_BUILD_TYPE),Debug)
+override KERNEL_MODE := debug
+else ifeq ($(ILOBILIX_BUILD_TYPE),ReleaseDbg)
+override KERNEL_MODE := releasedbg
+else ifeq ($(ILOBILIX_BUILD_TYPE),Release)
+override KERNEL_MODE := release
+else
+$(error invalid ILOBILIX_BUILD_TYPE '$(ILOBILIX_BUILD_TYPE)')
+endif
+
+# xmake takes y and n for what is ON and OFF here
+override yn = $(if $(filter ON,$($(1))),y,$(if $(filter OFF,$($(1))),n,$(error invalid $(1) '$($(1))')))
+
+# the configuration of xmake is kept in the build directory instead of the
+# kernel sources, so that every architecture has its own
+override XMAKE := cd $(KERNEL_SOURCE_DIR) && XMAKE_CONFIGDIR=$(KERNEL_BUILD_DIR) xmake
+override KERNEL_CONFIG := \
+	--builddir=$(KERNEL_BUILD_DIR) \
+	--arch=$(ILOBILIX_ARCH) \
+	--mode=$(KERNEL_MODE) \
+	--lto=$(call yn,ILOBILIX_LTO) \
+	--limine_mp=$(call yn,ILOBILIX_LIMINE_MP) \
+	--ubsan=$(call yn,ILOBILIX_UBSAN) \
+	--ccache=$(call yn,ILOBILIX_CCACHE)
+
+override KERNEL_OUTPUT_DIR := $(KERNEL_BUILD_DIR)/ilobilix/$(ILOBILIX_ARCH)/$(KERNEL_MODE)
+override KERNEL_ELF := $(KERNEL_OUTPUT_DIR)/kernel.elf
+override MODULES_BUILTIN := $(KERNEL_OUTPUT_DIR)/modules.builtin
+override MODULES_BUILTIN_MODINFO := $(KERNEL_OUTPUT_DIR)/modules.builtin.modinfo
+override MODULES_DIR := $(KERNEL_OUTPUT_DIR)/modules
 override MODULES_SOURCE_DIRS := $(MODULES_DIR)/noarch $(MODULES_DIR)/$(ILOBILIX_ARCH)
 
 override INITRAMFS_IMG := $(BUILD_DIR)/initramfs.img
@@ -98,7 +124,7 @@ override DISK_IMG := $(BUILD_DIR)/image.img
 override DISK_ESP_IMG := $(BUILD_DIR)/disk-esp.img
 override DISK_ROOT_IMG := $(BUILD_DIR)/disk-root.img
 
-override KERNEL_VERSION := $(shell sed -n '/project(/,/)/{s/.*\bVERSION[[:space:]]\+\([0-9][0-9.]*\).*/\1/p;}' $(KERNEL_SOURCE_DIR)/CMakeLists.txt | head -1)
+override KERNEL_VERSION := $(shell sed -n 's/^set_version("\([^"]*\)").*/\1/p' $(KERNEL_SOURCE_DIR)/xmake.lua | head -1)
 ifeq ($(strip $(KERNEL_VERSION)),)
 $(error unable to determine kernel version)
 endif
@@ -213,6 +239,8 @@ override define REQUIRE_SYSROOT
 }
 endef
 
+override KERNEL_CONFIG_STATE := $(STATE_DIR)/kernel-config.state
+override KERNEL_CONFIGURED := $(KERNEL_BUILD_DIR)/.configured
 override KERNEL_STATE := $(STATE_DIR)/kernel.state
 override MODULES_STATE := $(STATE_DIR)/modules.state
 override SYSROOT_INSTALL_STATE := $(STATE_DIR)/sysroot-install.state
@@ -228,17 +256,20 @@ all: $(DISK_IMG)
 
 .PHONY: setup-kernel build-kernel kernel clean-kernel distclean-kernel
 
-setup-kernel:
-	cmake -S $(KERNEL_SOURCE_DIR) -B $(KERNEL_BUILD_DIR) \
-		-DCMAKE_BUILD_TYPE=$(ILOBILIX_BUILD_TYPE) \
-		-DILOBILIX_ARCH=$(ILOBILIX_ARCH) \
-		-DILOBILIX_LTO=$(ILOBILIX_LTO) \
-		-DILOBILIX_LIMINE_MP=$(ILOBILIX_LIMINE_MP) \
-		-DILOBILIX_UBSAN=$(ILOBILIX_UBSAN) \
-		-DILOBILIX_SCCACHE=$(ILOBILIX_SCCACHE)
+$(KERNEL_CONFIG_STATE): FORCE
+	@mkdir -p $(STATE_DIR)
+	@printf '%s\n' '$(strip $(KERNEL_CONFIG))' > "$@.tmp"
+	@$(COMMIT_STATE)
+
+# xmake remembers how it was configured, it is only told when that changes
+$(KERNEL_CONFIGURED): $(KERNEL_CONFIG_STATE)
+	$(XMAKE) config --yes $(KERNEL_CONFIG)
+	@touch $@
+
+setup-kernel: $(KERNEL_CONFIGURED)
 
 $(KERNEL_STATE): FORCE | setup-kernel
-	cmake --build $(KERNEL_BUILD_DIR)
+	$(XMAKE) build --yes
 	@test -f "$(KERNEL_ELF)"
 	@mkdir -p $(STATE_DIR)
 	@sha256sum "$(KERNEL_ELF)" > "$@.tmp"
@@ -249,7 +280,7 @@ build-kernel: $(KERNEL_STATE)
 kernel: build-kernel
 
 clean-kernel:
-	cmake --build $(KERNEL_BUILD_DIR) --target clean
+	@if [ -f $(KERNEL_CONFIGURED) ]; then $(XMAKE) clean; fi
 
 distclean-kernel:
 	@rm -rf $(KERNEL_BUILD_DIR) $(KERNEL_STATE) $(MODULES_STATE)

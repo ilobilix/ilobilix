@@ -28,8 +28,7 @@ Contributors are welcome! Feel free to open issues or submit pull requests.
   * ``lld``
   * ``llvm``
   * ``make``
-  * ``cmake``
-  * ``ninja``
+  * ``xmake`` (3.1.2+)
   * ``mtools``
   * ``sgdisk`` (for gpt disks)
   * ``parted`` (for mbr disks)
@@ -61,7 +60,7 @@ Contributors are welcome! Feel free to open issues or submit pull requests.
 * ``ILOBILIX_LTO=[ON|<OFF>]`` (Requires 'Release' build type)
 * ``ILOBILIX_LIMINE_MP=[<ON>|OFF]``
 * ``ILOBILIX_UBSAN=[ON|<OFF>]``
-* ``ILOBILIX_SCCACHE=[ON|<OFF>]``
+* ``ILOBILIX_CCACHE=[ON|<OFF>]`` (compile cache for the dependencies of the kernel)
 * ``ILOBILIX_VOID_ROOTFS_DATE=<20250202>``
 * ``ILOBILIX_VOID_INSTALL=<empty>`` (additional packages)
 * ``ILOBILIX_VOID_REMOVE=<empty>``
